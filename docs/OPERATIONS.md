@@ -160,8 +160,13 @@ npm logout
   `TRUST_PROXY_HOPS=1` (one proxy) so the limit applies to the real client address and not
   to the ingress; never set it higher than the number of proxies you run, or clients can
   pick their own address. With `TRUST_PROXY_HOPS` set, every client that reaches the pod
-  directly can also pick its address: restrict ingress to the pods to the proxy (e.g. a
-  Kubernetes NetworkPolicy allowing only the ingress controller's namespace).
+  directly can also pick its address: set `TRUSTED_PROXY_CIDRS` to the proxies' addresses
+  or ranges (e.g. `192.168.1.10/32` for a proxy host, or the nodes' range when the ingress
+  controller uses the host network), so the header counts only from them and direct clients
+  (an in-cluster Service URL) are keyed by their own address. A range that also holds those
+  clients (a whole pod CIDR) gains nothing. Or restrict ingress to the pods to the proxy (e.g. a Kubernetes NetworkPolicy
+  allowing only the ingress controller's namespace). Unset, the header is believed from
+  every socket, as before.
 - Lockout trade-off: anyone can use up a user name's free failures, so an attacker who
   knows a name can keep that user from logging in with a password (up to 15 min per
   failure after the first five). Existing tokens keep working. During a flood of made-up

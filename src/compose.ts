@@ -192,7 +192,7 @@ export async function createUserAccounts(
     users,
     tokens,
     required: !config.anonymousRead,
-    addressOf: (req) => clientAddress(req, config.trustProxyHops),
+    addressOf: (req) => clientAddress(req, config.trustProxyHops, config.trustedProxies),
     ...(fallback ? { fallback } : {}),
   });
   const accounts = new UserAccounts({

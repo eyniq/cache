@@ -541,7 +541,7 @@ export function createServer(deps: ServerDeps, opts: ServerOptions = {}): CacheS
         audit: deps.audit,
         registryUrl: `${publicUrls.forHost(req.headers.host)?.base ?? publicUrl}${resolved.mount}`,
         timeoutMs: opts.accountTimeoutMs ?? 10_000,
-        ...withAddress(clientAddress(req, deps.config.trustProxyHops)),
+        ...withAddress(clientAddress(req, deps.config.trustProxyHops, deps.config.trustedProxies)),
         authorize: (identity, action) =>
           authorize(
             identity,
@@ -797,7 +797,8 @@ export function createServer(deps: ServerDeps, opts: ServerOptions = {}): CacheS
       ...(deps.webLogin ? { webLogin: deps.webLogin } : {}),
       sessions,
       authorize,
-      clientAddress: (req) => clientAddress(req, deps.config.trustProxyHops),
+      clientAddress: (req) =>
+        clientAddress(req, deps.config.trustProxyHops, deps.config.trustedProxies),
     });
   }
 

@@ -251,6 +251,7 @@ Environment variables, validated at startup; invalid config exits with a clear m
 | `USER_TOKEN_CACHE_TTL` | `30s` | How long a pod trusts a looked-up user token (revocation delay on other pods) |
 | `ANONYMOUS_READ` | `false` | With tokens or users configured: reads need no token (writes still do) |
 | `TRUST_PROXY_HOPS` | `0` | Trusted reverse proxies in front (client address from `X-Forwarded-For`, for login limits) |
+| `TRUSTED_PROXY_CIDRS` | unset | With `TRUST_PROXY_HOPS`: addresses or CIDR ranges (IPv4, IPv6, comma-separated) of those proxies; `X-Forwarded-For` then counts only when the socket peer is one of them, and the walk to the left stops at the first entry that is not; unset: from every socket (the earlier behaviour); set without `TRUST_PROXY_HOPS` it refuses the start |
 | `PRIVATE_PACKAGES` | none | Names published to this registry (`@acme/*,internal-*,tool`, section 16 C4); never fetched upstream |
 | `UNPUBLISH_WINDOW` | `72h` | Private versions can be unpublished this long after publishing; `0` never |
 | `MIN_RELEASE_AGE_LOCAL` | `false` | Also apply `MIN_RELEASE_AGE` to private packages |
