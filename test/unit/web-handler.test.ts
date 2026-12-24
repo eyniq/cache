@@ -6,6 +6,7 @@ import { connect, type Socket } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { RequestContext } from '../../src/core/request.ts';
 import { createWebHandler, type WebHandlerDeps } from '../../src/web/handler.ts';
+import { SessionLimitedError } from '../../src/web/sessions.ts';
 import { send } from '../helpers/http.ts';
 
 let server: Server | null = null;
@@ -36,6 +37,7 @@ async function start(over: Partial<WebHandlerDeps> = {}): Promise<string> {
     sessions: {
       maxAgeSeconds: 60,
       lookup: () => Promise.resolve(null),
+      end: () => Promise.resolve(null),
       create: () => Promise.resolve('eyw_x'),
       delete: () => Promise.resolve(),
     },
@@ -118,12 +120,13 @@ describe('web catalog handler', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it('passes the client address to the session lookup on logout', async () => {
+  it('passes the client address to the session store on logout', async () => {
     const seen: (string | undefined)[] = [];
     const url = await start({
       sessions: {
         maxAgeSeconds: 60,
-        lookup: (_token: string, address?: () => string | undefined) => {
+        lookup: () => Promise.resolve(null),
+        end: (_token: string, address?: () => string | undefined) => {
           seen.push(address?.());
           return Promise.resolve(null);
         },
@@ -141,6 +144,31 @@ describe('web catalog handler', () => {
     });
     expect(r.status).toBe(303);
     expect(seen).toEqual(['127.0.0.1']);
+  });
+
+  it('answers 429 with Retry-After and keeps the cookie when the logout budget is spent', async () => {
+    const url = await start({
+      sessions: {
+        maxAgeSeconds: 60,
+        lookup: () => Promise.resolve(null),
+        end: () => Promise.reject(new SessionLimitedError(7)),
+        create: () => Promise.resolve('eyw_x'),
+        delete: () => Promise.resolve(),
+      },
+    } as unknown as Partial<WebHandlerDeps>);
+    const r = await send(url, {
+      method: 'POST',
+      path: '/-/web/logout',
+      headers: {
+        origin: 'http://localhost',
+        cookie: `eyniq_web_session=eyw_${'a'.repeat(43)}`,
+      },
+    });
+    expect(r.status).toBe(429);
+    expect(r.headers['retry-after']).toBe('7');
+    expect(r.headers['set-cookie']).toBeUndefined();
+    expect(r.headers['content-security-policy']).toMatch(/default-src 'none'/);
+    expect(r.headers['x-content-type-options']).toBe('nosniff');
   });
 
   it('does not let slow sign-in bodies block sign-in for others', async () => {

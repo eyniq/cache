@@ -5,11 +5,16 @@ import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { LookupLimiter } from '../../src/auth/lookup-limiter.ts';
 import { FsStorage } from '../../src/storage/fs.ts';
-import { WebSessionStore } from '../../src/web/sessions.ts';
+import { SessionLimitedError, WebSessionStore } from '../../src/web/sessions.ts';
 
 /** FsStorage that counts session reads and can hold one read after it happened. */
 class ProbeStorage extends FsStorage {
   reads = 0;
+  deletes = 0;
+  override async delete(key: string): Promise<void> {
+    if (key.startsWith('auth/web-sessions/')) this.deletes++;
+    return super.delete(key);
+  }
   hold: Promise<void> | null = null;
   override async get(key: string): Promise<Readable | null> {
     const body = await super.get(key);
@@ -120,5 +125,72 @@ describe('WebSessionStore', () => {
     resume();
     await racing;
     expect(await store.lookup(token)).toBeNull();
+  });
+
+  // Audit 2026-12-23 L1: logout needs no credentials, so made-up ids must not turn every
+  // request into a storage read and delete.
+  it('charges a logout of an unknown id to the lookup budget and refuses beyond it', async () => {
+    const storage = new ProbeStorage(root);
+    const store = new WebSessionStore({
+      storage,
+      ttlMs: 600_000,
+      cacheTtlMs: 30_000,
+      now: () => now,
+      lookupLimiter: new LookupLimiter({
+        perAddressRate: 0.001,
+        perAddressBurst: 1,
+        globalRate: 0.001,
+        globalBurst: 1_000,
+        now: () => now,
+      }),
+    });
+    let refused = 0;
+    for (let i = 0; i < 500; i++) {
+      try {
+        expect(await store.end(randomId(), () => '203.0.113.9')).toBeNull();
+      } catch (err) {
+        expect(err).toBeInstanceOf(SessionLimitedError);
+        expect((err as SessionLimitedError).retryAfterSeconds).toBeGreaterThanOrEqual(1);
+        refused++;
+      }
+    }
+    expect(refused).toBe(499);
+    expect(storage.reads).toBe(1);
+    expect(storage.deletes).toBe(1);
+    // A cached unknown id is charged too: only real sessions skip the budget.
+    const unknown = randomId();
+    await store.lookup(unknown, () => '198.51.100.7');
+    await expect(store.end(unknown, () => '203.0.113.9')).rejects.toBeInstanceOf(
+      SessionLimitedError,
+    );
+  });
+
+  it('ends a real session within the budget and gives the budget back', async () => {
+    const storage = new ProbeStorage(root);
+    const limiter = new LookupLimiter({
+      perAddressRate: 0.001,
+      perAddressBurst: 1,
+      globalRate: 0.001,
+      globalBurst: 1_000,
+      now: () => now,
+    });
+    const store = new WebSessionStore({
+      storage,
+      ttlMs: 600_000,
+      cacheTtlMs: 30_000,
+      now: () => now,
+      lookupLimiter: limiter,
+    });
+    const first = await store.create('alice');
+    const second = await store.create('bob');
+    // Not cached: the read is charged and refunded because the session exists.
+    expect(await store.end(first, () => '203.0.113.9')).toMatchObject({ user: 'alice' });
+    expect(await store.lookup(first)).toBeNull();
+    // Cached on this pod: no charge at all, also with an empty budget.
+    expect(await store.lookup(second, () => '198.51.100.1')).not.toBeNull();
+    expect(limiter.take('203.0.113.9')).toBe(true); // drains the client's only token
+    expect(await store.end(second, () => '203.0.113.9')).toMatchObject({ user: 'bob' });
+    expect(await store.lookup(second)).toBeNull();
+    expect(storage.deletes).toBe(2);
   });
 });
