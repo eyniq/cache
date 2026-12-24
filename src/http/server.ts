@@ -778,12 +778,20 @@ export function createServer(deps: ServerDeps, opts: ServerOptions = {}): CacheS
     if (deps.webLogin && !sessions) {
       log.warn('WEB_UI sign-in needs storage with compare-and-swap; the catalog has no login');
     }
+    // WEB_STATS unset: the stats page only where reading needs sign-in (pod names, memory and
+    // per-route error and latency figures are operator information).
+    const webStats = deps.config.webStats ?? deps.auth.required;
+    if (deps.config.webStats === null && !webStats && statsReader) {
+      log.info(
+        'the catalog stats page is off because reads need no sign-in; set WEB_STATS=true to show it to everyone',
+      );
+    }
     web = createWebHandler({
       config: deps.config,
       adapters: deps.adapters,
       metadata,
       search,
-      stats: deps.config.webStats ? statsReader : null,
+      stats: webStats ? statsReader : null,
       auth: deps.auth,
       audit: deps.audit,
       ...(deps.webLogin ? { webLogin: deps.webLogin } : {}),

@@ -82,7 +82,7 @@ async function seed(cache: TestCache, requests: number): Promise<void> {
 
 describe('H2: catalog statistics page', () => {
   it('serves the page shell and the data from the history reader', async () => {
-    const cache = await start();
+    const cache = await start({ WEB_STATS: 'true' });
     await seed(cache, 12);
     const shell = await send(cache.url, { path: '/-/web/stats' });
     expect(shell.status).toBe(200);
@@ -125,8 +125,27 @@ describe('H2: catalog statistics page', () => {
     expect((json(ok) as { totals: { requests: number } }).totals.requests).toBe(3);
   });
 
+  // Audit 2026-12-23 L3: operator telemetry is not shown to everyone unless asked for.
+  it('is off by default when reads need no sign-in, and on when they do', async () => {
+    const open = await start();
+    await seed(open, 2);
+    expect((await send(open.url, { path: '/-/web/api/stats?range=1h' })).status).toBe(404);
+    expect(json(await send(open.url, { path: '/-/web/api/session' }))).toMatchObject({
+      stats: false,
+    });
+    expect((await send(open.managementUrl, { path: '/stats?range=1h' })).status).toBe(200);
+
+    const anonymous = await start({ ANONYMOUS_READ: 'true' }, true);
+    expect((await send(anonymous.url, { path: '/-/web/api/stats?range=1h' })).status).toBe(404);
+
+    const signedIn = await start({}, true);
+    expect(json(await send(signedIn.url, { path: '/-/web/api/session' }))).toMatchObject({
+      stats: true,
+    });
+  });
+
   it('is not served when the history is switched off', async () => {
-    const cache = await start({ STATS_HISTORY: 'false' });
+    const cache = await start({ STATS_HISTORY: 'false', WEB_STATS: 'true' });
     expect((await send(cache.url, { path: '/-/web/api/stats' })).status).toBe(404);
     expect(json(await send(cache.url, { path: '/-/web/api/session' }))).toMatchObject({
       stats: false,

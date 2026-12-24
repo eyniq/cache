@@ -116,8 +116,11 @@ export interface Config {
   webUi: boolean;
   /** Show https images in READMEs (loads them from third-party hosts). */
   webUiImages: boolean;
-  /** Show the statistics page in the web catalog (needs WEB_UI and STATS_HISTORY). */
-  webStats: boolean;
+  /**
+   * Show the statistics page in the web catalog (needs WEB_UI and STATS_HISTORY). null (unset):
+   * only when reads need sign-in, so an anonymous catalog does not show operator telemetry.
+   */
+  webStats: boolean | null;
   /** Lifetime of a web catalog session. */
   webSessionTtlMs: number;
   /** Keep a statistics history in storage and serve it (/stats, catalog stats page). */
@@ -372,7 +375,7 @@ function communityConfig(read: ConfigReader, problems: string[]): Config {
     allowAnonymousPrivateRead: bool('ALLOW_ANONYMOUS_PRIVATE_READ', false),
     webUi: bool('WEB_UI', false),
     webUiImages: bool('WEB_UI_IMAGES', false),
-    webStats: bool('WEB_STATS', true),
+    webStats: str('WEB_STATS') === undefined ? null : bool('WEB_STATS', false),
     webSessionTtlMs: duration('WEB_SESSION_TTL', '1h'),
     statsHistory: bool('STATS_HISTORY', true),
     statsIntervalMs: duration('STATS_INTERVAL', '60s'),
