@@ -4,6 +4,7 @@
 export * from './core/contracts.ts';
 export * from './defaults.ts';
 export { createServer, type CacheServer, type ServerOptions } from './http/server.ts';
+export { TrustedProxies, clientAddress } from './http/client-address.ts';
 export {
   renderMarkdown,
   type MarkdownOptions,

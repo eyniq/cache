@@ -56,6 +56,23 @@ describe('config', () => {
     ).toMatchObject({ usersFile: '/etc/eyniq/users.json', userRegistration: true });
   });
 
+  it('parses TRUSTED_PROXY_CIDRS and refuses it without TRUST_PROXY_HOPS', () => {
+    expect(loadConfig(base).trustedProxies).toBeNull();
+    const c = loadConfig({
+      ...base,
+      TRUST_PROXY_HOPS: '1',
+      TRUSTED_PROXY_CIDRS: '10.0.0.0/8, fd00::/8',
+    });
+    expect(c.trustedProxies?.entries).toEqual(['10.0.0.0/8', 'fd00::/8']);
+    expect(c.trustedProxies?.has('10.42.0.7')).toBe(true);
+    expect(() =>
+      loadConfig({ ...base, TRUST_PROXY_HOPS: '1', TRUSTED_PROXY_CIDRS: '10.0.0.0/40' }),
+    ).toThrow(/TRUSTED_PROXY_CIDRS: "10.0.0.0\/40"/);
+    expect(() => loadConfig({ ...base, TRUSTED_PROXY_CIDRS: '10.0.0.0/8' })).toThrow(
+      /TRUSTED_PROXY_CIDRS needs TRUST_PROXY_HOPS/,
+    );
+  });
+
   it('parses private package settings (C4)', () => {
     expect(loadConfig(base)).toMatchObject({
       privatePackages: [],

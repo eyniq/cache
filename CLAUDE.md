@@ -4,7 +4,7 @@ Pull-through npm registry cache with a minimum release age gate (community editi
 
 ## Structure
 
-- `src/core/` ecosystem-agnostic contracts (`contracts.ts`: storage, auth, authorizer, policy, audit, adapters, write path incl. deprecate, accounts, extensions), coalescer, bytes-capped LRU, errors, names, name patterns (`patterns.ts`), audit and storage helpers.
+- `src/core/` ecosystem-agnostic contracts (`contracts.ts`: storage, auth, authorizer, policy, audit, adapters, write path incl. deprecate, accounts, extensions), coalescer, bytes-capped LRU, errors, names, name patterns (`patterns.ts`), trusted proxy list (`trusted-proxies.ts`, TRUSTED_PROXY_CIDRS), audit and storage helpers.
 - `src/metadata/` metadata service (upstream and PackageSource lookups, policy re-filtering), worker pool and worker entry (packument processing and write-body parsing off the main thread).
 - `src/artifacts/` artifact service (streaming, tee to storage, integrity verification, local artifacts).
 - `src/adapters/npm/` ALL npm-specific code: routes (incl. write grammar), packument processing and facts (incl. version-history facts), publish/deprecate body parsing, account wire format (`account.ts`: login, logout, tokens), storage keys, private packages (`private-source.ts`: the community PackageSource, `tarball-check.ts`: published tarball validation), web catalog data (`catalog.ts`), `public.ts` (the `@eyniq/cache/npm` entry). The core never imports from here.

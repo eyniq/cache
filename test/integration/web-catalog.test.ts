@@ -31,15 +31,19 @@ afterAll(async () => {
 
 let n = 0;
 let lastUsersFile = '';
-async function start(env: Record<string, string> = {}, withUsers = false): Promise<TestCache> {
+async function start(
+  env: Record<string, string> = {},
+  withUsers = false,
+  names: string[] = ['alice'],
+): Promise<TestCache> {
   const extra: Record<string, string> = {};
   if (withUsers) {
     const t = '2026-10-01T00:00:00.000Z';
     const file = join(dir, `users-${++n}.json`);
-    await writeFile(
-      file,
-      JSON.stringify({ version: 1, users: { alice: { password: hash, created: t, changed: t } } }),
+    const users = Object.fromEntries(
+      names.map((name) => [name, { password: hash, created: t, changed: t }]),
     );
+    await writeFile(file, JSON.stringify({ version: 1, users }));
     extra.USERS_FILE = file;
     lastUsersFile = file;
   }
@@ -72,12 +76,13 @@ function login(
   c: TestCache,
   password = PASSWORD,
   headers: Record<string, string> = origin(c),
+  name = 'alice',
 ): Promise<RawResponse> {
   return send(c.url, {
     method: 'POST',
     path: '/-/web/login',
     headers: { 'content-type': 'application/x-www-form-urlencoded', ...headers },
-    body: new URLSearchParams({ name: 'alice', password }).toString(),
+    body: new URLSearchParams({ name, password }).toString(),
   });
 }
 
@@ -317,33 +322,41 @@ describe('C5: web catalog', () => {
   });
 
   it('ends sessions on a password change by generation, not by clocks', async () => {
-    const cache = await start({}, true);
-    const cookie = cookieOf(await login(cache));
-    const me = async () =>
+    const cache = await start({}, true, ['alice', 'bob']);
+    const sessionOf = (cookie: string) => async () =>
       json(await send(cache.url, { path: '/-/web/api/session', headers: { cookie } })).user;
+    const me = sessionOf(cookieOf(await login(cache)));
+    const bob = sessionOf(cookieOf(await login(cache, PASSWORD, origin(cache), 'bob')));
     expect(await me()).toBe('alice');
-    // The users file is checked at most every 2 s, lazily: wait, touch it, let it re-read.
-    const reloaded = async () => {
-      await new Promise((r) => setTimeout(r, 2_100));
-      await me();
-      await new Promise((r) => setTimeout(r, 100));
+    expect(await bob()).toBe('bob');
+    // The users file is re-read lazily (a request after at least 2 s starts a background
+    // read), so poll with a deadline instead of fixed sleeps: they flaked on loaded runners.
+    const until = async (read: () => Promise<unknown>, want: unknown): Promise<void> => {
+      const deadline = Date.now() + 20_000;
+      for (;;) {
+        const got = await read();
+        if (got === want) return;
+        if (Date.now() > deadline) expect(got).toBe(want);
+        await new Promise((r) => setTimeout(r, 100));
+      }
     };
     const file = lastUsersFile;
     const data = JSON.parse(await readFile(file, 'utf8')) as {
       users: Record<string, Record<string, unknown>>;
     };
     const alice = data.users.alice!;
-    // A change time far in the future without a new generation: the session stays.
+    // A change time far in the future without a new generation: the session stays. Bob's
+    // removal in the same write shows when the file has been re-read.
     alice.generation = Date.parse(String(alice.changed));
     alice.changed = '2099-01-01T00:00:00.000Z';
+    delete data.users.bob;
     await writeFile(file, JSON.stringify(data));
-    await reloaded();
+    await until(bob, null);
     expect(await me()).toBe('alice');
     // A new generation with a change time in the past (a skewed clock): the session ends.
     alice.generation = Number(alice.generation) + 1;
     alice.changed = '2000-01-01T00:00:00.000Z';
     await writeFile(file, JSON.stringify(data));
-    await reloaded();
-    expect(await me()).toBeNull();
-  });
+    await until(me, null);
+  }, 60_000);
 });

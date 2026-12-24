@@ -160,8 +160,13 @@ npm logout
   `TRUST_PROXY_HOPS=1` (one proxy) so the limit applies to the real client address and not
   to the ingress; never set it higher than the number of proxies you run, or clients can
   pick their own address. With `TRUST_PROXY_HOPS` set, every client that reaches the pod
-  directly can also pick its address: restrict ingress to the pods to the proxy (e.g. a
-  Kubernetes NetworkPolicy allowing only the ingress controller's namespace).
+  directly can also pick its address: set `TRUSTED_PROXY_CIDRS` to the proxies' addresses
+  or ranges (e.g. `192.168.1.10/32` for a proxy host, or the nodes' range when the ingress
+  controller uses the host network), so the header counts only from them and direct clients
+  (an in-cluster Service URL) are keyed by their own address. A range that also holds those
+  clients (a whole pod CIDR) gains nothing. Or restrict ingress to the pods to the proxy (e.g. a Kubernetes NetworkPolicy
+  allowing only the ingress controller's namespace). Unset, the header is believed from
+  every socket, as before.
 - Lockout trade-off: anyone can use up a user name's free failures, so an attacker who
   knows a name can keep that user from logging in with a password (up to 15 min per
   failure after the first five). Existing tokens keep working. During a flood of made-up
@@ -235,7 +240,7 @@ WEB_UI_IMAGES=true              # optional: README images (https only, loaded by
 WEB_SESSION_TTL=1h              # sign-in lifetime (with USERS_FILE)
 ```
 
-- Start page: with statistics available (`STATS_HISTORY=true`, `WEB_STATS=true`, and a reader
+- Start page: with statistics available (`STATS_HISTORY=true`, the stats page on, and a reader
   allowed to see them) `/-/web/` is a dashboard with a range switch
   (`?range=1h|24h|7d|30d|90d|1y`): key figures (hit ratio, requests, p95 latency, upstream
   errors, blocked versions, tarball traffic) each with a trend line and the change against the
@@ -427,7 +432,9 @@ downward API) so pod ids are stable and readable; without it the hostname is use
   memory per pod, the request mix, error answers and latency per route (`routeStats`), hit
   ratios, blocked-version counts, event-loop delay, cache size and storage write counts, though
   no package names, client addresses or identities. `/stats` is on the management port (keep it
-  cluster-internal); the page is as visible as the catalog is. Hide the page alone with
+  cluster-internal); the page is as visible as the catalog is. By default (`WEB_STATS` unset)
+  the page is shown only when reads need sign-in: with `ANONYMOUS_READ=true` or without auth it
+  is off (logged at start) unless you set `WEB_STATS=true`. Hide the page alone with
   `WEB_STATS=false` (the recording and `/stats` stay), or restrict the `stats` resource in your
   authorizer.
 - A failing storage never affects serving: see `eyniq_cache_stats_write_errors_total`.

@@ -3,6 +3,7 @@
 import { isIP } from 'node:net';
 import { availableParallelism, hostname } from 'node:os';
 import { parseNamePatterns } from './core/patterns.ts';
+import { TrustedProxies } from './core/trusted-proxies.ts';
 import { sanitizePod } from './stats/keys.ts';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -100,6 +101,11 @@ export interface Config {
   anonymousRead: boolean;
   /** Reverse proxies in front of the cache whose X-Forwarded-For entry is trusted. */
   trustProxyHops: number;
+  /**
+   * TRUSTED_PROXY_CIDRS: with TRUST_PROXY_HOPS, X-Forwarded-For counts only from these proxies.
+   * null (unset): from every socket (a client that reaches the pods directly picks its address).
+   */
+  trustedProxies: TrustedProxies | null;
   /** Names published to this registry (exact, `@scope/*`, `prefix*`); empty = read-only (C4). */
   privatePackages: string[];
   /** Versions of private packages can be unpublished this long after publishing; 0 never. */
@@ -116,8 +122,11 @@ export interface Config {
   webUi: boolean;
   /** Show https images in READMEs (loads them from third-party hosts). */
   webUiImages: boolean;
-  /** Show the statistics page in the web catalog (needs WEB_UI and STATS_HISTORY). */
-  webStats: boolean;
+  /**
+   * Show the statistics page in the web catalog (needs WEB_UI and STATS_HISTORY). null (unset):
+   * only when reads need sign-in, so an anonymous catalog does not show operator telemetry.
+   */
+  webStats: boolean | null;
   /** Lifetime of a web catalog session. */
   webSessionTtlMs: number;
   /** Keep a statistics history in storage and serve it (/stats, catalog stats page). */
@@ -314,6 +323,17 @@ function communityConfig(read: ConfigReader, problems: string[]): Config {
     problems.push('S3_BUCKET is not a valid bucket name');
   }
 
+  const trustedProxies = (): TrustedProxies | null => {
+    const parsed = TrustedProxies.parse(str('TRUSTED_PROXY_CIDRS') ?? '');
+    for (const p of parsed.problems) problems.push(`TRUSTED_PROXY_CIDRS: ${p}`);
+    if (parsed.proxies && (str('TRUST_PROXY_HOPS') ?? '0') === '0') {
+      problems.push(
+        'TRUSTED_PROXY_CIDRS needs TRUST_PROXY_HOPS (the number of proxies in front): with 0 X-Forwarded-For is never read',
+      );
+    }
+    return parsed.proxies;
+  };
+
   const logLevel = str('LOG_LEVEL') ?? 'info';
   if (!['debug', 'info', 'warn', 'error'].includes(logLevel)) {
     problems.push('LOG_LEVEL must be one of debug, info, warn, error');
@@ -364,6 +384,7 @@ function communityConfig(read: ConfigReader, problems: string[]): Config {
     userTokenCacheTtlMs: duration('USER_TOKEN_CACHE_TTL', '30s'),
     anonymousRead: bool('ANONYMOUS_READ', false),
     trustProxyHops: int('TRUST_PROXY_HOPS', 0, 0, 10),
+    trustedProxies: trustedProxies(),
     privatePackages: [],
     unpublishWindowMs: duration('UNPUBLISH_WINDOW', '72h'),
     minReleaseAgeLocal: bool('MIN_RELEASE_AGE_LOCAL', false),
@@ -372,7 +393,7 @@ function communityConfig(read: ConfigReader, problems: string[]): Config {
     allowAnonymousPrivateRead: bool('ALLOW_ANONYMOUS_PRIVATE_READ', false),
     webUi: bool('WEB_UI', false),
     webUiImages: bool('WEB_UI_IMAGES', false),
-    webStats: bool('WEB_STATS', true),
+    webStats: str('WEB_STATS') === undefined ? null : bool('WEB_STATS', false),
     webSessionTtlMs: duration('WEB_SESSION_TTL', '1h'),
     statsHistory: bool('STATS_HISTORY', true),
     statsIntervalMs: duration('STATS_INTERVAL', '60s'),

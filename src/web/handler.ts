@@ -37,7 +37,7 @@ import {
   type StatsReader,
 } from '../stats/reader.ts';
 import { renderMarkdown } from './markdown.ts';
-import type { WebSessionStore } from './sessions.ts';
+import { SessionLimitedError, type WebSession, type WebSessionStore } from './sessions.ts';
 
 const PREFIX = '/-/web';
 const COOKIE = 'eyniq_web_session';
@@ -481,10 +481,26 @@ export function createWebHandler(deps: WebHandlerDeps): WebHandler {
     if (token !== undefined && deps.sessions) {
       // The client address keys the unknown-id budget (LookupLimiter): without it every
       // made-up id would only draw on the global budget that everyone's lookups share.
-      const session = await deps.sessions.lookup(token, () => deps.clientAddress(req));
-      if (session) ctx.identity = session.user;
-      await deps.sessions.delete(token);
-      if (session) deps.audit.record(auditEvent('auth.logout', { method: 'web-catalog' }, ctx));
+      // A logout of an id this pod does not know reads and deletes in storage, so it comes out
+      // of the same budget; beyond it the answer is 429 and the cookie stays (the session may
+      // be real, so a 303 would be a false "signed out").
+      let session: WebSession | null;
+      try {
+        session = await deps.sessions.end(token, () => deps.clientAddress(req));
+      } catch (err) {
+        if (!(err instanceof SessionLimitedError)) throw err;
+        const message = 'logout is rate limited, retry later';
+        throw new HttpError(
+          429,
+          message,
+          { error: message },
+          { 'retry-after': String(err.retryAfterSeconds) },
+        );
+      }
+      if (session) {
+        ctx.identity = session.user;
+        deps.audit.record(auditEvent('auth.logout', { method: 'web-catalog' }, ctx));
+      }
     }
     redirect(res, ctx, 303, `${PREFIX}/`, { 'set-cookie': sessionCookie('', 0) });
   }
@@ -551,7 +567,16 @@ export function createWebHandler(deps: WebHandlerDeps): WebHandler {
         res.destroy();
         return true;
       }
-      json(res, ctx, status, body);
+      // Of the error's own headers only Retry-After: the security headers stay the handler's.
+      const retryAfter = err instanceof HttpError ? err.headers['retry-after'] : undefined;
+      send(
+        res,
+        ctx,
+        status,
+        Buffer.from(JSON.stringify(body)),
+        'application/json; charset=utf-8',
+        retryAfter !== undefined ? { 'retry-after': retryAfter } : {},
+      );
       return true;
     }
   };

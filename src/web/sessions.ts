@@ -5,7 +5,8 @@
 // another pod takes effect within it; a lookup that overlapped a logout on this pod does not
 // cache what it read). Storage reads for unknown session ids are budgeted per client and
 // globally (LookupLimiter), like unknown user tokens, and unknown ids are cached in a separate,
-// smaller map so a flood of made-up ids cannot evict real sessions. A session carries the `stamp` its login
+// smaller map so a flood of made-up ids cannot evict real sessions. A logout of an id this pod
+// does not know comes out of the same budget (end). A session carries the `stamp` its login
 // returned (the community build: the user's generation), so a password change ends it.
 // Expired records are not purged automatically: they are tiny; an S3 lifecycle rule on the
 // prefix can remove them.
@@ -20,6 +21,16 @@ const MAX_ENTRIES = 10_000;
 /** Cached unknown ids (a tenth of the sessions). */
 const MAX_UNKNOWN = 1_000;
 const MAX_STAMP = 128;
+
+/** A logout of a session id this pod does not know was refused by the LookupLimiter. */
+export class SessionLimitedError extends Error {
+  readonly retryAfterSeconds: number;
+  constructor(retryAfterSeconds: number) {
+    super('session lookups are rate limited');
+    this.retryAfterSeconds = retryAfterSeconds;
+    this.name = 'SessionLimitedError';
+  }
+}
 
 export interface WebSession {
   user: string;
@@ -111,6 +122,35 @@ export class WebSessionStore {
         }
       }
     }
+    return session && now < session.expires ? session : null;
+  }
+
+  /**
+   * Logout: deletes the session and returns it when it was valid. It needs no credentials
+   * beyond the cookie, so unless this pod already holds the record, the read and the delete
+   * come out of the unknown-id budget (LookupLimiter, keyed by `address`; a read that finds
+   * the record gives it back). Beyond the budget it throws SessionLimitedError without
+   * touching storage: never a silent success, the session may be real.
+   */
+  async end(token: string, address?: () => string | undefined): Promise<WebSession | null> {
+    if (!isSessionToken(token)) return null;
+    const key = keyOf(token);
+    const now = this.now();
+    const cached = this.cache.get(key);
+    let session: WebSession | null;
+    if (cached?.session && now - cached.at < this.cacheTtlMs) {
+      session = cached.session;
+    } else {
+      // Ids this pod has read as real sessions are not charged (the cache holds only those).
+      const limiter = cached?.session ? undefined : this.limiter;
+      const client = limiter ? address?.() : undefined;
+      if (limiter && !limiter.take(client)) {
+        throw new SessionLimitedError(limiter.retryAfterSeconds(client));
+      }
+      session = await this.read(key);
+      if (session) limiter?.refund(client);
+    }
+    await this.delete(token);
     return session && now < session.expires ? session : null;
   }
 
